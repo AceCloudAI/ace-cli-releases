@@ -45,8 +45,14 @@ esac
 # script no longer goes stale every time a release is cut.
 if [ -z "$VERSION" ]; then
   info "Looking up latest release..."
-  VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
-    | grep -m1 '"tag_name"' | cut -d'"' -f4)"
+  # Read the whole response before parsing it. Piping curl into `grep -m1`
+  # makes curl fail with a write error (23) once grep exits early, and
+  # pipefail then aborts the script with no message.
+  release_json="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest")" \
+    || err "could not query the latest release from GitHub (pin one with --version vX.Y.Z)"
+  if [[ "$release_json" =~ \"tag_name\":[[:space:]]*\"([^\"]+)\" ]]; then
+    VERSION="${BASH_REMATCH[1]}"
+  fi
   [ -n "$VERSION" ] || err "could not determine latest release tag"
 fi
 
@@ -73,7 +79,9 @@ curl -fsSL -o "${TMP}/ace" "${BASE_URL}/${ASSET}" \
 # Verify the checksum when the release publishes one.
 if curl -fsSL -o "${TMP}/checksums.txt" "${BASE_URL}/checksums.txt" 2>/dev/null; then
   info "Verifying checksum..."
-  expected="$(grep " ${ASSET}\$" "${TMP}/checksums.txt" | awk '{print $1}')"
+  # awk, not grep | awk: a grep with no match exits 1, and pipefail would abort
+  # before the "No entry" branch below could run.
+  expected="$(awk -v a="$ASSET" '$2 == a {print $1; exit}' "${TMP}/checksums.txt")"
   if [ -n "$expected" ]; then
     if command -v sha256sum >/dev/null 2>&1; then
       actual="$(sha256sum "${TMP}/ace" | awk '{print $1}')"
