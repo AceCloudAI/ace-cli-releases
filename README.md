@@ -47,13 +47,31 @@ ace update          # Download and install latest version
 ace update --check  # Only check, don't install
 ```
 
+### Upgrading from 1.x
+
+2.0.0 changes how you sign in and removes a few commands. After `ace update`:
+
+| 1.x | 2.0.0 |
+|---|---|
+| `ace auth login --email … --password …` | `ace auth login --key <key-id>.<key-secret> --service-name <name>` |
+| `ace auth login-token --token …` | removed; log in with an API key |
+| `ace auth login-api-key --key-id … --secret …` | `ace auth login --key <key-id>.<key-secret> --service-name <name>` |
+| `ACE_TOKEN` | `ACE_API_KEY` + `ACE_API_KEY_SERVICE_NAME` |
+| `ace api-key create`, `ace api-key revive` | removed; create keys in the AceCloud portal |
+| `ace key-pair create --name k` | `ace key-pair create --name k --private-key-file ~/.ssh/k` |
+| `ace registry credentials` | removed |
+| `ace registry repo …`, `ace registry artifact …`, `ace registry status`, `ace registry push-commands` | still work but are deprecated; use `ace registry <verb> <resource>` (see [Container Registry](#container-registry-craas)) |
+
+Create an API key in the AceCloud portal before you log in. Note the service name you register with the key: it is required and is not part of the key.
+
 ---
 
 ## Quick Start
 
 ```bash
-# 1. Login with your developer token
-ace auth login-token --token <your-api-token>
+# 1. Log in with an API key from the AceCloud portal
+ace auth login --key <key-id>.<key-secret> --service-name <service-name>
+#    or run `ace auth login` (or `ace init`) to be prompted
 
 # 2. Verify
 ace auth me
@@ -81,11 +99,14 @@ Every command supports these flags:
 
 ### Environment Variables
 
-| Variable          | Description                | Overrides           |
-|-------------------|----------------------------|---------------------|
-| `ACE_TOKEN`       | Authentication token       | `config.token`       |
-| `ACE_PROJECT_ID`  | Project ID                 | `config.project_id`  |
-| `ACE_REGION`      | Region                     | `config.region`      |
+| Variable                   | Description                                                   |
+|----------------------------|---------------------------------------------------------------|
+| `ACE_API_KEY`              | Full API key (`<key-id>.<key-secret>`)                        |
+| `ACE_API_KEY_ID`, `ACE_API_KEY_SECRET` | The key as two parts (used when `ACE_API_KEY` is unset) |
+| `ACE_API_KEY_SERVICE_NAME` | Service name registered with the API key                      |
+| `ACE_PROJECT_ID`           | Project ID                                                    |
+| `ACE_REGION`               | Region                                                        |
+| `ACE_VERBOSE`              | Set to `1` for verbose output                                 |
 
 **Precedence:** CLI flag > Environment variable > Config file
 
@@ -94,11 +115,11 @@ Every command supports these flags:
 ## Authentication
 
 ```bash
-# Login with developer token (recommended)
-ace auth login-token --token <token>
+# Log in with an API key (scripts: pass both flags)
+ace auth login --key <key-id>.<key-secret> --service-name <service-name>
 
-# Login with email/password
-ace auth login [--email <email>] [--password <pw>]
+# Log in interactively (prompts for the key, then project and region)
+ace auth login
 
 # View current user
 ace auth me
@@ -113,11 +134,33 @@ ace auth projects
 ace auth logout
 ```
 
+### API Keys
+
+API keys are created in the AceCloud portal. The CLI manages existing keys:
+
+```bash
+ace api-key list
+ace api-key get <key-id>
+ace api-key update <key-id> --name new-name --description "CI key"
+ace api-key disable <key-id>
+ace api-key enable <key-id>
+ace api-key delete <key-id>
+```
+
+**Aliases:** `ace apikey`, `ace ak`
+
 ---
 
 ## Configuration
 
 ```bash
+# Interactive setup (region, project, credentials)
+ace configure
+ace configure list                       # Secrets are masked
+ace configure set region ap-south-mum-2
+ace configure set api-key <key-id>.<key-secret>
+ace configure set api_key_service_name <service-name>
+
 # Show current config
 ace config show
 
@@ -151,6 +194,14 @@ ace instance create --name my-vm \
   --security-group <sg-id> \
   --key my-keypair \
   --boot-size 50
+
+# With a cloud-init / user-data script
+ace instance create --name web-01 --flavor C4i.medium --image Ubuntu-22.04-LTS \
+  --network <vpc-id> --security-group <sg-id> --script-file ./cloud-init.yaml
+
+# GPU flavor on monthly billing (non-interactive use must accept the GPU terms)
+ace instance create --name gpu-01 --flavor <gpu-flavor> --image Ubuntu-22.04-LTS \
+  --network <vpc-id> --security-group <sg-id> --billing-type monthly --accept-gpu-terms
 
 # Get details
 ace instance get <instance-id>
@@ -187,13 +238,13 @@ ace instance lock <instance-id>
 ace instance unlock <instance-id>
 
 # Resize
-ace instance resize <instance-id> --flavor C4i.large
+ace instance resize <instance-id> C4i.large
 ace instance resize-confirm <instance-id>
 ace instance resize-revert <instance-id>
 
 # Snapshot & image
 ace instance snapshot <instance-id> --name my-snapshot
-ace instance save-image <instance-id> --image my-image
+ace instance save-image <instance-id> --name my-image
 
 # Rebuild
 ace instance rebuild <instance-id> --image Ubuntu-24.04-LTS
@@ -214,6 +265,32 @@ ace instance delete <instance-id>
 ```
 
 **Aliases:** `ace i`, `ace vm`
+
+### Spot Instances
+
+```bash
+ace spot prices                     # Current spot price per flavor
+ace spot images                     # Images valid for spot creation
+ace spot create --name worker-spot --flavor C4i.medium --image Ubuntu-22.04-LTS \
+  --network <vpc-id> --security-group <sg-id>
+ace spot list
+ace spot get <instance-id>
+ace spot stop <instance-id>
+ace spot start <instance-id>
+ace spot reboot <instance-id>
+ace spot pause <instance-id>
+ace spot delete <instance-id>
+```
+
+### Startup Scripts
+
+```bash
+ace script list
+ace script create --name bootstrap --content $'#!/bin/bash\necho bootstrap'
+ace script delete <script-id>
+```
+
+**Aliases:** `ace start-script`
 
 ### Flavors
 
@@ -239,8 +316,9 @@ ace image delete <image-id>
 
 ```bash
 ace key-pair list
-ace key-pair create --name my-key                           # Generate new pair
-ace key-pair create --name my-key --public-key "ssh-rsa..." # Import existing
+ace key-pair create --name my-key --private-key-file ~/.ssh/my-key   # Generate; private key saved once (0600)
+ace key-pair create --name my-key --public-key "ssh-rsa..."          # Import a key string
+ace key-pair create --name my-key --public-key-file ~/.ssh/id_rsa.pub # Import from a file
 ace key-pair get my-key
 ace key-pair delete my-key
 ```
@@ -270,7 +348,11 @@ ace volume delete <vol-id>
 
 ```bash
 ace snapshot list
+ace snapshot get <snapshot-id>
+ace snapshot delete <snapshot-id>
 ```
+
+**Aliases:** `ace snap`
 
 ---
 
@@ -370,7 +452,22 @@ ace lb listener create --lb <lb-id> --name my-listener --protocol HTTP --port 80
 ace lb listener list --lb <lb-id>        # Filter by LB
 ace lb listener list                     # All listeners
 ace lb listener get <listener-id>
+ace lb listener update <listener-id> --tls-versions TLSv1.2,TLSv1.3 --alpn-protocols h2,http/1.1
 ace lb listener delete <listener-id>
+
+# TLS offload: upload a certificate, then attach it to an HTTPS listener
+ace lb certificate create --name web-tls --private-key-file key.pem --certificate-file cert.pem
+ace lb certificate list
+ace lb listener create --lb <lb-id> --name https --protocol TERMINATED_HTTPS --port 443 \
+  --default-certificate <certificate-id>
+ace lb certificate delete <certificate-id> --yes
+
+# L7 policies and rules (route by path, header, …)
+ace lb l7-policy create --listener <listener-id> --name api --action REDIRECT_TO_POOL \
+  --position 1 --redirect-pool <pool-id>
+ace lb l7-policy list --listener <listener-id>
+ace lb l7-rule create --policy <policy-id> --type PATH --compare-type STARTS_WITH --value /api
+ace lb l7-rule list --policy <policy-id>
 
 # Pools
 ace lb pool create --listener <listener-id> --name my-pool --protocol HTTP --algorithm ROUND_ROBIN
@@ -458,18 +555,18 @@ ace deployment create --name my-app --type dedicated \
 
 # List / get
 ace deployment list
-ace deployment get <deployment-id>
-ace deployment replicas <deployment-id>
+ace deployment get <deployment-name>
+ace deployment replicas <deployment-name>     # Show replicas/pods
 
 # Scale
-ace deployment replicas <deployment-id> --count 3
+ace deployment update <deployment-name> --replicas 3
 
 # Update
-ace deployment update <deployment-id> --cpu 2 --memory 2Gi
+ace deployment update <deployment-name> --cpu 2 --memory 2Gi
 
 # Restart / delete
-ace deployment restart <deployment-id>
-ace deployment delete <deployment-id>
+ace deployment restart <deployment-name>
+ace deployment delete <deployment-name>
 ```
 
 **Aliases:** `ace deploy`, `ace caas`
@@ -478,26 +575,80 @@ ace deployment delete <deployment-id>
 
 ## Container Registry (CRaaS)
 
+Commands follow `ace registry <verb> <resource>`.
+
 ```bash
-ace registry status                           # Registry info
-ace registry create                           # Create registry
-ace registry credentials                      # Docker login credentials
-ace registry push-commands --image myapp:v1   # Push instructions
+# Registry
+ace registry create --name team-registry
+ace registry list                              # Registry info
+ace registry get team-registry                 # Registry and its repositories
+ace registry list push-commands                # Docker / Helm push instructions
+ace registry get settings
+ace registry update settings --auto-scan true
+ace registry delete team-registry --yes
 
-# Repositories
-ace registry repo list
-ace registry repo delete <repo-name>
+# Repositories and artifacts
+ace registry list repositories
+ace registry delete repositories <repository>
+ace registry list artifacts <repository>
+ace registry get artifacts <repository> <tag-or-digest>
+ace registry delete artifacts <repository> <digest>
 
-# Artifacts
-ace registry artifact list <repo-name>
-ace registry artifact get-tags <repo-name> <reference>
-ace registry artifact scan <repo-name> <reference>
-ace registry artifact delete <repo-name> <reference>
+# Tags
+ace registry list tags <repository> <digest>
+ace registry create tags <repository> <digest> stable
+ace registry delete tags <repository> <digest> stable
 
-ace registry delete
+# Vulnerability scans
+ace registry scan vulnerabilities <repository> <digest>
+ace registry list vulnerabilities <repository> <digest>
+ace registry stop-scan vulnerabilities <repository> <digest>
+
+# Rules and replication
+ace registry list immutability-rules
+ace registry list replication-rules
+ace registry list source-registries
 ```
 
+Run `ace registry <verb> <resource> --help` for the flags of each resource (immutability rules, replication rules, source registries).
+
+The 1.x spellings (`registry repo …`, `registry artifact …`, `registry status`, `registry push-commands`) still work but print a deprecation notice.
+
 **Aliases:** `ace reg`, `ace craas`
+
+---
+
+## Autoscaling
+
+Templates describe the instances, deployments run them, and scheduled actions scale them on a timetable.
+
+```bash
+# Templates
+ace autoscaling list templates
+ace autoscaling get templates <template-id>
+ace autoscaling create templates --name web --type linux --image-id <image-uuid> \
+  --flavor-id <flavor-uuid> --network-id <network-uuid> --subnet-id <subnet-uuid> \
+  --security-groups <security-group-uuid> --volume-type <volume-type> --volume-size 20
+ace autoscaling restore templates <template-id> version 2
+
+# Deployments
+ace autoscaling list deployments
+ace autoscaling get deployments <deployment-id>
+ace autoscaling get deployments <deployment-id> events --status failed
+ace autoscaling get deployments <deployment-id> events --export ./exports
+ace autoscaling get deployments <deployment-id> insights
+ace autoscaling scale-out deployments <deployment-id> --yes
+ace autoscaling scale-in deployments <deployment-id> --yes
+
+# Scheduled actions
+ace autoscaling list scheduled-actions deployments <deployment-id>
+ace autoscaling list scheduled-actions timezones
+ace autoscaling pause scheduled-actions deployments <deployment-id> action-id <action-id> --yes
+```
+
+Each verb also covers `create`, `update` and `delete`; run `ace autoscaling <verb> <resource> --help` for flags.
+
+**Aliases:** `ace auto-scaling`
 
 ---
 
@@ -535,17 +686,18 @@ ace get-all            # List all resources in the project
 ```
 ace
 ├── auth
-│   ├── login              Login with email/password
-│   ├── login-token        Login with developer token
-│   ├── logout             Logout
+│   ├── login              Log in with an API key
+│   ├── logout             Log out and clear stored credentials
 │   ├── me                 Current user info
 │   ├── projects           List projects
 │   └── status             Account status
+├── api-key (apikey, ak)
+│   └── list, get, update, enable, disable, delete
+├── configure              Interactive setup (region, project, credentials)
+│   └── list, get, set
 ├── config
-│   ├── set                Set config value (region, project)
-│   ├── get                Get config value
-│   ├── show               Show all config
-│   └── use-project        Switch project (interactive)
+│   └── show, get, set, use-project
+├── init                   Interactive setup wizard
 ├── instance (i, vm)
 │   ├── list, get, create, delete, update, summary
 │   ├── start, stop, reboot, suspend, unsuspend
@@ -556,60 +708,72 @@ ace
 │   ├── interfaces, security-groups, volumes
 │   ├── attach-volume, detach-volume
 │   └── attach-interface, detach-interface
+├── spot
+│   ├── list, get, create, update, delete
+│   ├── start, stop, reboot, pause
+│   └── prices, images
+├── script (start-script)
+│   └── list, create, delete
+├── flavor
+│   └── list, get
+├── image
+│   └── list, get, delete, categories
+├── key-pair (kp, keypair)
+│   └── list, get, create, delete
 ├── volume (vol)
 │   ├── list, get, create, update, delete
-│   ├── extend
-│   └── types
-├── snapshot
-│   └── list
+│   └── extend, types
+├── snapshot (snap)
+│   └── list, get, delete
 ├── vpc (network)
-│   ├── list, get, create, delete
+│   ├── list, get, create, update, delete
 │   ├── subnet-create, subnet-delete
 │   └── router
 │       ├── list, get, create, delete
 │       ├── set-gateway, remove-gateway
-│       ├── add-interface, remove-interface
-│       └── interfaces
+│       └── add-interface, remove-interface, interfaces
 ├── security-group (sg)
 │   ├── list, get, create, update, delete
-│   ├── rule-add
-│   └── rule-delete
+│   └── rule-add, rule-delete
 ├── floating-ip (fip)
-│   ├── list, create, delete
-│   ├── associate
-│   └── disassociate
+│   ├── list, get, create, delete
+│   └── associate, disassociate
 ├── load-balancer (lb)
 │   ├── list, get, create, update, delete
-│   ├── listener
-│   │   ├── list, get, create, delete
-│   └── pool
-│       ├── list, get, create, delete
+│   ├── listener      list, get, create, update, delete
+│   ├── pool          list, get, create, delete
+│   ├── certificate   list, get, create, delete
+│   ├── l7-policy     list, get, create, update, delete
+│   └── l7-rule       list, get, create, update, delete
 ├── k8s (kubernetes)
 │   └── cluster (cl)
-│       ├── list, get/show, create, delete
+│       ├── list, get, create, delete
 │       ├── versions, kubeconfig, nodes
-│       └── nodepool (np)
-│           ├── list, get/show, create, delete, scale
+│       └── nodepool (np)   list, get, create, delete, scale
 ├── deployment (deploy, caas)
 │   ├── list, get, create, update, delete
-│   ├── replicas, restart
+│   └── replicas, restart
+├── autoscaling (auto-scaling)
+│   ├── list | get | create | update | delete   templates, deployments, scheduled-actions
+│   ├── restore                                 templates
+│   ├── scale-in | scale-out                    deployments
+│   └── pause | resume | execute                scheduled-actions
 ├── registry (reg, craas)
-│   ├── status, create, delete, credentials
-│   ├── push-commands
-│   ├── repo (list, delete)
-│   └── artifact (list, get-tags, scan, delete)
-├── flavor
-│   ├── list, get
-├── image
-│   ├── list, get, delete, categories
-├── key-pair (kp, keypair)
-│   ├── list, get, create, delete
+│   ├── list      repositories, artifacts, tags, vulnerabilities, push-commands,
+│   │             immutability-rules, replication-rules, source-registries
+│   ├── get       artifacts, settings, immutability-rules, replication-rules, source-registries
+│   ├── create    tags, immutability-rules, replication-rules, source-registries
+│   ├── update    settings, immutability-rules, replication-rules, source-registries
+│   ├── delete    repositories, artifacts, tags, immutability-rules, replication-rules, source-registries
+│   ├── scan | stop-scan     vulnerabilities
+│   ├── enable | disable     immutability-rules
+│   ├── execute | stop       replication-rules
+│   └── ping                 source-registries
 ├── pricing
 ├── quota
-│   ├── all, compute, storage, network
+│   └── all, compute, storage, network
 ├── get-all (all, status)
-├── update
-└── init
+└── update
 ```
 
 ---

@@ -115,7 +115,7 @@ if "${INSTALL_DIR}/ace" --version > /dev/null 2>&1; then
   echo "Success! $("${INSTALL_DIR}/ace" --version)"
   echo ""
   echo "Get started:"
-  echo "  ace auth login --email <your-email>"
+  echo "  ace auth login        # prompts for your AceCloud API key"
   echo "  ace instance list"
 else
   err "ace was installed to ${INSTALL_DIR}/ace but could not be run"
